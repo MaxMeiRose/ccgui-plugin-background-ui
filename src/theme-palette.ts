@@ -146,11 +146,62 @@ export const THEME_PALETTES = {
   },
 } satisfies Record<string, { light: Colors; dark: Colors }>;
 
-export function paletteCss(colors: Colors, dark: boolean): string {
+export const DEFAULT_TEXT_CONTRAST = 50;
+
+export function normalizeTextContrast(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value)
+    ? Math.max(0, Math.min(100, Math.round(value))) : DEFAULT_TEXT_CONTRAST;
+}
+
+const mix = (color: string, amount: number, base: string) =>
+  `color-mix(in srgb, ${color} ${amount}%, ${base})`;
+
+const textRoles = ["primary", "secondary", "tertiary", "placeholder"] as const;
+
+export function textContrastStyle(value: number): Record<string, string> {
+  const offset = normalizeTextContrast(value) - DEFAULT_TEXT_CONTRAST;
+  const target = offset < 0 ? "var(--color-background-primary-default)" : "var(--ms-ink-limit)";
+  const amount = Math.abs(offset) * (offset < 0 ? 0.5 : 1.2);
+  return Object.fromEntries(textRoles.map(role => {
+    const base = `var(--ms-ink-${role})`;
+    return [`--color-text-${role}`, offset === 0 ? base : mix(target, amount, base)];
+  }));
+}
+
+function baseTextColors(colors: Colors | undefined, dark: boolean, wallpaperPercent: number) {
+  if (!colors) {
+    const tertiary = "var(--color-neutral-400, #a1a1a1)";
+    return {
+      primary: dark ? "var(--color-neutral-200, #ebebeb)" : "var(--color-neutral-950, #0a0a0a)",
+      secondary: dark ? "var(--color-neutral-300, #d4d4d4)" : "var(--color-neutral-500, #737373)",
+      tertiary, placeholder: dark ? "var(--color-neutral-500, #737373)" : tertiary,
+    };
+  }
+  const strength = Math.min(74, wallpaperPercent * (dark ? 2.05 : 1.35));
+  const ink = (textPercent: number) => {
+    const base = mix(colors.text, textPercent, colors.muted);
+    return strength ? mix(dark ? "#ffffff" : "#000000", strength, base) : base;
+  };
+  const tertiary = ink(dark ? 42 : 45);
+  return { primary: ink(80), secondary: ink(53), tertiary, placeholder: tertiary };
+}
+
+export function paletteCss(colors: Colors | undefined, dark: boolean, wallpaperPercent: number, contrast: number): string {
+  const selector = dark ? ":root.dark, .dark" : ":root";
+  const nativeNeutral = !colors && contrast === DEFAULT_TEXT_CONTRAST;
+  const bases = baseTextColors(colors, dark, wallpaperPercent);
+  const foreground = [
+    `--ms-ink-limit: ${dark ? "#ffffff" : "#000000"};`,
+    ...textRoles.map(role => `--ms-ink-${role}: ${nativeNeutral ? `var(--color-text-${role})` : bases[role]};`),
+    ...Object.entries(nativeNeutral ? {} : textContrastStyle(contrast)).map(([name, value]) => `${name}: ${value};`),
+  ].join("\n");
+  if (!colors) return `${selector} {\n${foreground}\n}`;
   const { accent, bright, canvas, surface, panel, text, muted, border } =
     colors;
-  const mix = (color: string, amount: number, base: string) =>
-    `color-mix(in srgb, ${color} ${amount}%, ${base})`;
+  const inkStrength = Math.min(80, wallpaperPercent * (dark ? 2.25 : 1.5));
+  const onWallpaper = (color: string) => inkStrength > 0
+    ? mix(dark ? "#ffffff" : "#000000", inkStrength, color) : color;
+  const controlBorder = mix(muted, 18, border);
   const tokens: Record<string, string> = {
     "color-accent-50": mix(accent, 6, "#ffffff"),
     "color-accent-100": mix(accent, 12, "#ffffff"),
@@ -175,18 +226,14 @@ export function paletteCss(colors: Colors, dark: boolean): string {
     "color-background-tertiary-hover": mix(text, 16, panel),
     "color-background-quaternary-default": mix(text, 22, panel),
     "color-background-quaternary-hover": mix(text, 30, panel),
-    "color-text-primary": text,
-    "color-text-secondary": muted,
-    "color-text-tertiary": muted,
-    "color-text-placeholder": muted,
     "color-text-disabled": mix(muted, 55, surface),
-    "color-foreground-icon-primary": text,
-    "color-foreground-icon-hover": text,
-    "color-foreground-icon-secondary": muted,
-    "color-foreground-icon-tertiary": mix(muted, 80, surface),
+    "color-foreground-icon-primary": onWallpaper(text),
+    "color-foreground-icon-hover": onWallpaper(text),
+    "color-foreground-icon-secondary": onWallpaper(mix(text, dark ? 18 : 36, muted)),
+    "color-foreground-icon-tertiary": onWallpaper(muted),
     "color-foreground-icon-quaternary": mix(muted, 50, surface),
     "color-foreground-icon-disabled": mix(muted, 45, surface),
-    "color-border-button-default": border,
+    "color-border-button-default": controlBorder,
     "color-border-button-hover": mix(muted, 60, border),
     "color-border-button-active": muted,
     "color-border-checkbox-default": mix(muted, 40, border),
@@ -197,7 +244,7 @@ export function paletteCss(colors: Colors, dark: boolean): string {
     "color-border-table": border,
     "color-border-button-group": border,
     "color-border-sidebar-profile-hover": border,
-    "color-separator-border": border,
+    "color-separator-border": controlBorder,
     "color-separator-border-strong": mix(muted, 30, border),
     "color-border-focus-ring": dark ? bright : accent,
     "color-bubble-user": accent,
@@ -223,7 +270,7 @@ export function paletteCss(colors: Colors, dark: boolean): string {
     "md-link-color": dark ? bright : accent,
     "shadow-dropdown": "0 12px 32px -8px #00000030, 0 2px 6px #00000012",
   };
-  return `${dark ? ":root.dark, .dark" : ":root"} {\n${Object.entries(tokens)
+  return `${selector} {\n${foreground}\n${Object.entries(tokens)
     .map(([name, value]) => `--${name}: ${value};`)
     .join("\n")}\n}`;
 }

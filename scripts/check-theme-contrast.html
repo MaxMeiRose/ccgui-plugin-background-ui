@@ -1,0 +1,202 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Theme contrast regression</title>
+<style id="host">
+  :root { --color-background-full:#fff; --color-background-primary-default:#fff; --color-background-secondary-default:#f7f7f7;
+    --color-text-primary:#0a0a0a; --color-text-secondary:#737373; --color-text-tertiary:#a1a1a1; --color-separator-border:#ebebeb; }
+  :root.dark { --color-background-full:#0d0d0d; --color-background-primary-default:#171717; --color-background-secondary-default:#111;
+    --color-text-primary:#ebebeb; --color-text-secondary:#d4d4d4; --color-text-tertiary:#a1a1a1; --color-separator-border:#262626; }
+  body, h2 { margin:0; }
+  .bg-background-full { background-color:var(--color-background-full); }
+  .bg-background-primary-default { background-color:var(--color-background-primary-default); }
+  .bg-background-secondary-default { background-color:var(--color-background-secondary-default); }
+  .text-text-primary { color:var(--color-text-primary); }
+  .text-text-secondary { color:var(--color-text-secondary); }
+  .text-text-tertiary { color:var(--color-text-tertiary); }
+  .overflow-y-auto { overflow-y:auto; }
+  .border { border:1px solid; }
+  .border-separator-border { border-color:var(--color-separator-border); }
+  [data-row] { position:relative; box-sizing:border-box; height:var(--row-height); }
+  #composer-card { position:absolute; inset:var(--card-inset); }
+  .composer-editable { position:relative; height:100%; }
+  .composer-editable:empty::before { content:attr(data-placeholder); color:var(--color-text-tertiary); }
+  .ink, .composer-editable:empty::before { position:absolute; left:50%; top:50%; width:0; height:4px; margin-top:-2px; border-left:4px solid currentColor; overflow:hidden; }
+  #reference { background:linear-gradient(to right, var(--color-background-primary-default) 50%, var(--color-background-secondary-default) 50%); }
+</style>
+<template id="scene">
+  <div id="root" class="bg-background-full">
+    <div data-row="canvas"></div>
+    <main class="bg-background-primary-default"><div data-row="primary"></div>
+      <div class="overflow-y-auto"><div data-virtual-inner>
+        <div data-row="message" class="prose-chat text-text-primary"><span class="ink">Message</span></div>
+        <div data-row="secondary" class="text-text-secondary"><span class="ink">Details</span></div>
+        <div data-row="tertiary" class="text-text-tertiary"><time class="ink">12:34</time></div>
+      </div></div>
+      <div data-row="composerOuter" class="relative flex w-full flex-col gap-2.5 bg-background-primary-default px-4 pt-2.5 pb-2">
+        <div id="composer-card" class="relative flex w-full flex-col gap-1 rounded-2xl border p-2 shadow-xs border-separator-border bg-background-primary-default">
+          <div class="composer-editable" contenteditable="true" data-placeholder="Type a message"></div>
+        </div>
+      </div>
+    </main>
+    <aside class="bg-background-secondary-default"><h2 data-row="sidebar" class="text-text-secondary"><span class="ink">Sessions</span></h2></aside>
+    <div id="reference" data-row="reference"></div>
+  </div>
+  <div class="bg-overlay-backdrop">
+    <div data-row="dialog" role="dialog" class="bg-background-primary-default"></div>
+    <div data-row="dropdown" class="shadow-dropdown bg-background-primary-default"></div>
+  </div>
+</template>
+<pre id="result">Running…</pre>
+<script type="module">
+  import { DEFAULT_THEME_CONFIG, generateThemeCss, GuiThemeManager } from "../src/theme-manager.ts";
+  import { THEME_PALETTES } from "../src/theme-palette.ts";
+
+  const messageRoles = ["message", "secondary", "tertiary"];
+  const wallpaperRoles = ["canvas", "primary", ...messageRoles, "sidebar", "composerOuter", "composerCard", "dialog", "dropdown"];
+  const template = document.querySelector("#scene").content;
+  const rows = Array.from(template.querySelectorAll("[data-row]"), element => element.dataset.row);
+  const scene = new XMLSerializer().serializeToString(template);
+  const hostCss = document.querySelector("#host").textContent;
+  const rowHeight = 20, cardInset = 4;
+  const canvas = document.createElement("canvas");
+  canvas.width = 32; canvas.height = rows.length * rowHeight;
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+
+  async function paint(mode, css) {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" class="${mode}" width="${canvas.width}" height="${canvas.height}">
+      <style><![CDATA[${hostCss}\n${css}]]></style><foreignObject width="100%" height="100%">
+      <html xmlns="http://www.w3.org/1999/xhtml" class="${mode}" style="--row-height:${rowHeight}px;--card-inset:${cardInset}px"><body>${scene}</body></html></foreignObject></svg>`;
+    const image = new Image();
+    image.src = `data:image/svg+xml,${encodeURIComponent(svg)}`;
+    await image.decode();
+    context.clearRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(image, 0, 0);
+    const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+    const pixel = (column, scanline) => {
+      const offset = (scanline * canvas.width + column) * 4;
+      if (pixels[offset + 3] !== 255) throw new Error(`Unpainted ${mode}/${rows[Math.floor(scanline / rowHeight)]} at (${column}, ${scanline})`);
+      return Array.from(pixels.subarray(offset, offset + 3));
+    };
+    const center = canvas.width / 2;
+    const samples = Object.fromEntries(rows.map((name, row) => {
+      const middle = row * rowHeight + rowHeight / 2;
+      return [name, [pixel(2, middle), pixel(center + 1, middle)]];
+    }));
+    const rowTop = rows.indexOf("composerOuter") * rowHeight, middle = rowTop + rowHeight / 2;
+    const top = rowTop + cardInset, bottom = rowTop + rowHeight - cardInset - 1;
+    const left = cardInset, right = canvas.width - cardInset - 1, fillColumn = center - 4;
+    samples.composerCard = [pixel(fillColumn, middle), pixel(center + 1, middle)];
+    const edge = (column, scanline, inwardX, inwardY) => ({
+      outside: pixel(column - inwardX, scanline - inwardY), line: pixel(column, scanline), inside: pixel(column + inwardX, scanline + inwardY),
+    });
+    samples.border = {
+      left: edge(left, middle, 1, 0), right: edge(right, middle, -1, 0),
+      top: edge(fillColumn, top, 0, 1), bottom: edge(fillColumn, bottom, 0, -1),
+    };
+    return samples;
+  }
+
+  function contrast(background, foreground) {
+    const luminance = rgb => rgb.map(channel => channel / 255)
+      .map(value => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4)
+      .reduce((sum, value, index) => sum + value * [0.2126, 0.7152, 0.0722][index], 0);
+    const values = [luminance(background), luminance(foreground)];
+    return (Math.max(...values) + 0.05) / (Math.min(...values) + 0.05);
+  }
+
+  const modes = ["light", "dark"], presets = Object.keys(THEME_PALETTES);
+  const themes = ["default", ...presets], dims = [0, 35, 65, 100], tolerance = 2;
+  const failures = new Map(), canvasColors = new Map();
+  const worstMessage = { light: Infinity, dark: Infinity }, worstOverall = { ...worstMessage };
+  const equal = (left, right) => JSON.stringify(left) === JSON.stringify(right);
+  const near = (left, right) => left.every((value, channel) => Math.abs(value - right[channel]) <= tolerance);
+  const rgb = hex => [1, 3, 5].map(start => Number.parseInt(hex.slice(start, start + 2), 16));
+  const blend = (canvasColor, paperChannel, dim) => canvasColor.map(value => Math.round((value * dim + paperChannel * (100 - dim)) / 100));
+  function check(ok, group, detail) {
+    if (ok) return;
+    if (!failures.has(group)) failures.set(group, []);
+    failures.get(group).push(detail);
+  }
+
+  function checkBorder(sample, label) {
+    for (const [side, { outside, line, inside }] of Object.entries(sample.border)) {
+      check(near(outside, sample.composerOuter[0]) && !near(line, inside) && near(inside, sample.composerCard[0]),
+        "one-pixel composer border", `${label}/${side}: outside [${outside}], edge [${line}], inside [${inside}]`);
+    }
+  }
+
+  function checkWallpaper(sample, expected, label) {
+    for (const role of wallpaperRoles) {
+      const actual = sample[role][0];
+      check(near(actual, expected), "wallpaper color", `${label}/${role}: expected [${expected}], got [${actual}]`);
+    }
+    const spread = [0, 1, 2].map(channel => {
+      const values = wallpaperRoles.map(role => sample[role][0][channel]);
+      return Math.max(...values) - Math.min(...values);
+    });
+    check(spread.every(value => value <= tolerance), "surface continuity", `${label}: RGB spread [${spread}]`);
+    checkBorder(sample, label);
+  }
+
+  try {
+    check(DEFAULT_THEME_CONFIG.preset === "acrylic" && DEFAULT_THEME_CONFIG.backgroundDim === 65 && presets.includes("acrylic"), "defaults", "expected acrylic at 65%");
+    check(presets.length >= 11, "palette coverage", `expected at least 11 plugin palettes, got ${presets.length}`);
+    for (const mode of modes) {
+      const host = await paint(mode, "");
+      for (const preset of themes) {
+        const sample = await paint(mode, generateThemeCss({ ...DEFAULT_THEME_CONFIG, preset }));
+        const key = `${preset}/${mode}`;
+        const canvasColor = preset === "default" ? host.canvas[0] : rgb(THEME_PALETTES[preset][mode].canvas);
+        canvasColors.set(key, canvasColor);
+        const [primary, secondary] = sample.reference;
+        check(equal(sample.canvas[0], canvasColor) && !equal(primary, secondary) && equal(sample.sidebar[0], secondary)
+          && ["primary", ...messageRoles, "composerOuter", "composerCard", "dialog", "dropdown"].every(role => equal(sample[role][0], primary)), "solid surfaces", key);
+        checkBorder(sample, `${key}/no wallpaper`);
+        if (preset === "default") check(equal(sample, host), "native colors", mode);
+      }
+    }
+
+    for (const [paper, paperChannel] of Object.entries({ black: 0, white: 255 })) {
+      context.fillStyle = paper; context.fillRect(0, 0, canvas.width, canvas.height);
+      const wallpaper = canvas.toDataURL();
+      for (const dim of dims) {
+        const stored = new Map([["theme_background", wallpaper], ["theme_config", { backgroundEnabled: true, ...(dim === 65 ? {} : { backgroundDim: dim }) }]]);
+        const sheets = new Set();
+        const manager = new GuiThemeManager({
+          storage: { get: async key => stored.get(key) ?? null, set: async (key, value) => stored.set(key, value), delete: async key => stored.delete(key) },
+          theme: { injectCss: css => { sheets.add(css); return () => sheets.delete(css); } },
+        });
+        try {
+          await manager.init();
+          check(manager.getConfig().backgroundDim === dim, "restored mask", `${dim}%`);
+          for (const preset of themes) {
+            if (manager.getConfig().preset !== preset) await manager.updateConfig({ preset });
+            for (const mode of modes) {
+              const sample = await paint(mode, [...sheets].join("\n"));
+              const key = `${preset}/${mode}`;
+              checkWallpaper(sample, blend(canvasColors.get(key), paperChannel, dim), `${key}/${paper}/${dim}%`);
+              if (dim !== 65 || preset === "default") continue;
+              for (const role of [...messageRoles, "sidebar", "placeholder"]) {
+                const ratio = contrast(...(role === "placeholder" ? sample.composerCard : sample[role]));
+                check(ratio >= 4.5, "contrast", `${key}/${paper}/${role} ${ratio.toFixed(2)}:1`);
+                if (preset === "acrylic") {
+                  worstOverall[mode] = Math.min(worstOverall[mode], ratio);
+                  if (messageRoles.includes(role)) worstMessage[mode] = Math.min(worstMessage[mode], ratio);
+                }
+              }
+            }
+          }
+        } finally { manager.dispose(); }
+      }
+    }
+
+    document.title = failures.size ? "FAIL" : "PASS";
+    const summary = minima => modes.map(mode => `${mode} ${minima[mode].toFixed(2)}:1`).join(", ");
+    document.querySelector("#result").textContent = [
+      `${document.title} | ${presets.length} plugin palettes + native | black/white | ${dims.join("/")}% | RGB tolerance ${tolerance}`,
+      `Acrylic 65% message minimum: ${summary(worstMessage)}`, `Acrylic 65% overall minimum: ${summary(worstOverall)}`,
+      ...Array.from(failures, ([group, details]) => `${group}: ${details.length} failed; ${details[0]}`),
+    ].join("\n");
+  } catch (error) {
+    document.title = "FAIL";
+    document.querySelector("#result").textContent = `FAIL: ${error.message}`;
+  }
+</script></html>

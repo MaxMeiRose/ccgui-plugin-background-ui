@@ -1,6 +1,6 @@
 import type { PluginContext } from "./ccgui-plugin";
 import type { WallpaperSearchOptions } from "./wallpaper-network.ts";
-import { paletteCss, THEME_PALETTES } from "./theme-palette";
+import { DEFAULT_TEXT_CONTRAST, normalizeTextContrast, paletteCss, THEME_PALETTES } from "./theme-palette";
 import { toolTimelineCss } from "./tool-timeline-theme";
 import { customThemeColor, paletteFromColor, isBackgroundImage, createBackgroundThumbnail, readBackgroundBytes } from "./theme-customization";
 import { shouldSuppressBackgroundMotion } from "./background-import-core";
@@ -16,6 +16,7 @@ export interface GuiThemeConfig {
   /** 主题预设 */
   preset: "default" | keyof typeof THEME_PALETTES;
   paletteMode: "preset" | "custom";
+  textContrast: number;
   customAccent?: string;
   backgroundImage?: string;
   backgroundName?: string;
@@ -55,6 +56,7 @@ type GalleryCachedPage = { result: WallpaperPage; hidden: Set<string> };
 export const DEFAULT_THEME_CONFIG: GuiThemeConfig = {
   preset: "acrylic",
   paletteMode: "preset",
+  textContrast: DEFAULT_TEXT_CONTRAST,
   backgroundEnabled: false,
   backgroundFit: "cover",
   backgroundDim: 65,
@@ -74,6 +76,7 @@ function normalizeThemeConfig(config?: Partial<GuiThemeConfig> | null): GuiTheme
   const normalized: GuiThemeConfig = {
     preset: config?.preset ?? DEFAULT_THEME_CONFIG.preset,
     paletteMode: config?.paletteMode ?? DEFAULT_THEME_CONFIG.paletteMode,
+    textContrast: normalizeTextContrast(config?.textContrast),
     backgroundEnabled: config?.backgroundEnabled ?? DEFAULT_THEME_CONFIG.backgroundEnabled,
     backgroundFit: config?.backgroundFit ?? DEFAULT_THEME_CONFIG.backgroundFit,
     backgroundDim: config?.backgroundDim ?? DEFAULT_THEME_CONFIG.backgroundDim,
@@ -143,14 +146,17 @@ export const THEME_PRESETS: ThemePresetOption[] = [
 
 export function generateThemeCss(config: GuiThemeConfig): string {
   const parts: string[] = [];
+  const hasImage = config.backgroundEnabled && isBackgroundImage(config.backgroundImage);
+  const dim = Number.isFinite(config.backgroundDim)
+    ? Math.max(0, Math.min(100, config.backgroundDim)) : DEFAULT_THEME_CONFIG.backgroundDim;
+  const wallpaperPercent = hasImage ? 100 - dim : 0;
   const palette = config.paletteMode === "custom"
     ? paletteFromColor(customThemeColor(config.customAccent, config.preset))
     : config.preset === "default" ? undefined : THEME_PALETTES[config.preset];
-  if (palette)
-    parts.push(
-      paletteCss(palette.light, false),
-      paletteCss(palette.dark, true),
-    );
+  parts.push(
+    paletteCss(palette?.light, false, wallpaperPercent, config.textContrast),
+    paletteCss(palette?.dark, true, wallpaperPercent, config.textContrast),
+  );
   if (palette) parts.push(`
     :root.dark, .dark {
       --ms-caret: color-mix(in srgb, var(--color-text-primary, #f3f4f6) 86%, var(--color-accent-400, #ffffff));
@@ -276,33 +282,30 @@ export function generateThemeCss(config: GuiThemeConfig): string {
     `);
   }
 
-  const hasImage = config.backgroundEnabled && isBackgroundImage(config.backgroundImage);
-  if (palette || hasImage) {
+  if (hasImage) {
     // Fixed attachment aligns the same image across opaque host surfaces, including portals.
     // Keep controls, selected rows and code/result panels on their semantic colors.
-    const surfaces = `:is(body, #root,
-      :is(div, main, section, aside, header, footer, nav)[class~="bg-background-full"]:not([data-virtual-inner] *),
-      :is(div, main, section, aside, header, footer, nav)[class~="bg-background-primary-default"]:not([data-virtual-inner] *),
-      :is(div, main, section, aside, header, footer, nav)[class~="bg-background-secondary-default"]:not([data-virtual-inner] *):not([data-tab-key]),
-      .overflow-y-auto:has(> [data-virtual-inner]),
-      [role="dialog"], .shadow-dropdown)`;
+    const surfaces = `body, #root, .overflow-y-auto:has(> [data-virtual-inner]), [role="dialog"], .shadow-dropdown,
+      :where(div, main, section, aside, header, footer, nav):is(
+        .bg-background-full, .bg-background-primary-default, .bg-background-secondary-default
+      ):not([data-virtual-inner] *, [data-tab-key])`;
     const canvas = 'var(--ms-canvas, var(--color-background-full, #f2f2f2))';
-    const dim = Number.isFinite(config.backgroundDim) ? Math.max(0, Math.min(100, config.backgroundDim)) : 65;
     const wash = `color-mix(in srgb, ${canvas} ${dim}%, transparent)`;
     parts.push(`${surfaces} {
       background-color: ${canvas};
-      background-image: ${hasImage ? `linear-gradient(${wash}, ${wash}), var(--ms-background-image, none)` : 'none'};
+      background-image: linear-gradient(${wash}, ${wash}), var(--ms-background-image, none);
       background-size: auto, ${config.backgroundFit === 'contain' ? 'contain' : 'cover'};
       background-position: center;
       background-repeat: no-repeat;
       background-attachment: fixed;
-      ${hasImage ? 'backdrop-filter: none; -webkit-backdrop-filter: none;' : ''}
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
     }`);
     // Do not disable an imported WebP just because the OS requests reduced
     // motion: many WebP files are static, and CSS has no reliable way to tell
     // static and animated WebP apart. GIF animation is the only format we
     // intentionally suppress for that accessibility preference.
-    if (hasImage && shouldSuppressBackgroundMotion(config.backgroundImage)) parts.push(`
+    if (shouldSuppressBackgroundMotion(config.backgroundImage)) parts.push(`
       @media (prefers-reduced-motion: reduce) { ${surfaces} { background-image: none; } }
     `);
   }
@@ -314,6 +317,7 @@ export function generateThemeCss(config: GuiThemeConfig): string {
  */
 export class GuiThemeManager {
   private ctx: PluginContext;
+  private disposed = false;
   private currentDisposer: (() => void) | null = null;
   private imageDisposer: (() => void) | null = null;
   private appliedImage = "";
@@ -596,23 +600,31 @@ export class GuiThemeManager {
 
 
 
-  private async saveConfig(partial: Partial<GuiThemeConfig>): Promise<void> {
+  private applyConfig(partial: Partial<GuiThemeConfig>): void {
     this.config = normalizeThemeConfig({ ...this.config, ...partial });
     this.apply();
     this.listeners.forEach((fn) => fn(this.config));
+  }
+
+  private async saveConfig(partial: Partial<GuiThemeConfig>): Promise<void> {
+    const { textContrast, ...immediate } = partial;
+    if (Object.keys(immediate).length) this.applyConfig(immediate);
     const { backgroundImage, ...settings } = this.config;
     // Serialize slider/picker writes and keep large media out of ordinary settings writes.
     const save = this.saveQueue.then(async () => {
       if (Object.prototype.hasOwnProperty.call(partial, "backgroundImage")) {
         await this.ctx.storage.set("theme_background", isBackgroundImage(backgroundImage) ? backgroundImage : null);
       }
-      await this.ctx.storage.set("theme_config", settings);
+      const savedContrast = textContrast === undefined ? this.config.textContrast : normalizeTextContrast(textContrast);
+      await this.ctx.storage.set("theme_config", { ...settings, textContrast: savedContrast });
+      if (savedContrast !== this.config.textContrast) this.applyConfig({ textContrast: savedContrast });
     });
     this.saveQueue = save.catch(e => { console.warn("[background-ui] 保存主题配置失败:", e); });
     return save;
   }
 
   public apply(): void {
+    if (this.disposed) return;
     const image = this.config.backgroundEnabled && isBackgroundImage(this.config.backgroundImage) ? this.config.backgroundImage : "";
     if (image !== this.appliedImage) {
       this.imageDisposer?.();
@@ -634,6 +646,7 @@ export class GuiThemeManager {
   }
 
   public dispose(): void {
+    this.disposed = true;
     this.wallpaperApi.dispose();
     for (const provider of this.providers) provider.dispose();
     this.previewLoads.clear();

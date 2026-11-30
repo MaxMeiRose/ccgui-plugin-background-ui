@@ -75,12 +75,26 @@ dialog:has(.ccgui-background-ui-root) [class~="max-w-[720px]"] { max-width: 1120
 .ccgui-background-ui-root .ms-theme-choice > span { width: 8px; height: 8px; border-radius: 2px; }
 .ccgui-background-ui-root .ms-theme-section { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--ms-border); }
 .ccgui-background-ui-root .ms-theme-section h4 { margin: 0 0 8px; font-size: 12px; font-weight: 500; }
+.ccgui-background-ui-root .ms-contrast-layout { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 235px), 1fr)); align-items: center; gap: 12px 20px; }
+.ccgui-background-ui-root .ms-contrast-hint, .ccgui-background-ui-root .ms-contrast-actions { color: var(--ms-muted); font-size: 12px; }
+.ccgui-background-ui-root .ms-contrast-hint { margin: 8px 0; }
+.ccgui-background-ui-root .ms-contrast-actions { display: flex; align-items: center; gap: 8px; }
+.ccgui-background-ui-root .ms-contrast-actions button { padding: 3px 12px; border: 1px solid var(--ms-border); border-radius: 6px; background: var(--ms-bg); color: var(--ms-text); }
+.ccgui-background-ui-root .ms-contrast-actions button:hover:enabled { background: var(--ms-hover); }
+.ccgui-background-ui-root .ms-contrast-example { min-width: 0; margin: 0; }
+.ccgui-background-ui-root .ms-contrast-example figcaption { margin-bottom: 5px; color: var(--ms-muted); font-size: 12px; }
+.ccgui-background-ui-root .ms-contrast-preview { display: grid; grid-template-columns: auto 1fr; overflow: hidden; border: 1px solid var(--ms-border); border-radius: 7px; }
+.ccgui-background-ui-root .ms-contrast-preview > * { display: grid; align-content: center; gap: 4px; min-width: 0; padding: 9px 12px; font-size: 13px; overflow-wrap: anywhere; }
+.ccgui-background-ui-root .ms-contrast-preview aside { border-inline-end: 1px solid var(--ms-border); }
+.ccgui-background-ui-root .ms-contrast-preview .text-text-primary { color: var(--color-text-primary); }
+.ccgui-background-ui-root .ms-contrast-preview .text-text-secondary { color: var(--color-text-secondary); }
+.ccgui-background-ui-root .ms-contrast-preview .text-text-tertiary { color: var(--color-text-tertiary); }
 .ccgui-background-ui-root .ms-theme-section > .ms-theme-toggle { width: 100%; min-height: 32px; padding-top: 0; }
 .ccgui-background-ui-root .ms-theme-sliders { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-top: 8px; }
 .ccgui-background-ui-root .ms-theme-slider { min-width: 0; }
 .ccgui-background-ui-root .ms-theme-slider > span { display: flex; justify-content: space-between; margin-bottom: 8px; color: var(--ms-muted); font-size: 12px; }
 .ccgui-background-ui-root .ms-theme-slider output { color: var(--ms-text); font-variant-numeric: tabular-nums; }
-.ccgui-background-ui-root .ms-theme-slider:has(:disabled) { opacity: .45; }
+.ccgui-background-ui-root .ms-theme-slider:has(.ms-range:disabled) { opacity: .45; }
 .ccgui-background-ui-root .ms-color-field { display: flex; align-items: center; min-width: 0; gap: 9px; padding: 8px; border-bottom: 1px solid var(--ms-border); }
 .ccgui-background-ui-root .ms-color-field input[type="color"] { appearance: none; width: 34px; height: 34px; flex-shrink: 0; padding: 0; border: 1px solid var(--ms-border); border-radius: 6px; background: transparent; cursor: pointer; }
 .ccgui-background-ui-root .ms-color-field input::-webkit-color-swatch-wrapper { padding: 3px; }

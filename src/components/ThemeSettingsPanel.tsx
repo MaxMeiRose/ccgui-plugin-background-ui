@@ -7,6 +7,7 @@ import {
 import { CheckIcon } from "../icons";
 import { THEME_PALETTES } from "../theme-palette";
 import { ThemeCustomizationPanel } from "./ThemeCustomizationPanel";
+import { TextContrastSection } from "./TextContrastSection";
 
 interface Props {
   manager: GuiThemeManager;
@@ -91,6 +92,7 @@ export function ThemeSettingsPanel({ manager }: Props) {
           );
         })}
       </div>}
+      <TextContrastSection manager={manager} saved={config.textContrast} />
       <section className="ms-theme-section" aria-label="应用背景">
         <h4>应用背景</h4>
         <ThemeCustomizationPanel manager={manager} section="background" config={config} update={update} />

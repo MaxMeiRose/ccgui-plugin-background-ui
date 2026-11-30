@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><title>Text contrast settings</title>
+<style>
+  :root { --color-text-primary:#0a0a0a; --color-text-secondary:#737373; --color-text-tertiary:#a1a1a1; --color-text-placeholder:#a1a1a1;
+    --color-background-primary-default:white; --color-background-secondary-default:#f7f7f7; --color-text-disabled:#888; }
+  :root.dark { --color-text-primary:#ebebeb; --color-text-secondary:#d4d4d4; --color-text-tertiary:#a1a1a1; --color-text-placeholder:#737373;
+    --color-background-primary-default:#171717; --color-background-secondary-default:#111; }
+  .text-text-primary { color:var(--color-text-primary); } .text-text-secondary { color:var(--color-text-secondary); }
+  .text-text-tertiary { color:var(--color-text-tertiary); } .disabled { color:var(--color-text-disabled); }
+  .bg-background-primary-default { background-color:var(--color-background-primary-default); }
+  .bg-background-secondary-default { background-color:var(--color-background-secondary-default); }
+</style>
+<div id="outside" class="bg-background-primary-default">
+  <span class="text-text-primary">README.md</span> <span class="text-text-secondary">插件</span>
+  <span class="text-text-tertiary">今天</span> <span class="disabled">不可用</span>
+</div>
+<div id="root"></div><pre id="result">Running…</pre>
+<script type="module">
+  import React from "react";
+  import { createRoot } from "react-dom/client";
+  import { initReact } from "../src/react-context.ts";
+  import { GuiThemeManager } from "../src/theme-manager.ts";
+  import { ThemeSettingsPanel } from "../src/components/ThemeSettingsPanel.tsx";
+  import { settingsPanelStyles } from "../src/components/settings-panel-styles.ts";
+
+  initReact(React);
+  const stored = new Map([["theme_config", { preset: "acrylic" }]]);
+  let writes = 0, nextWrite = null, manager, root;
+  const mock = {
+    theme: { injectCss(css) {
+      const style = document.createElement("style"); style.dataset.pluginTheme = ""; style.textContent = css; document.head.append(style);
+      return () => style.remove();
+    } },
+    storage: { get: async key => stored.get(key) ?? null, delete: async key => stored.delete(key), set: async (key, value) => {
+      if (key === "theme_config") {
+        writes++;
+        const gate = nextWrite; nextWrite = null;
+        if (gate) { gate.started.resolve(); await gate.finish.promise; }
+      }
+      stored.set(key, value);
+    } },
+  };
+  const gateNextWrite = () => nextWrite = { started: Promise.withResolvers(), finish: Promise.withResolvers() };
+  const outside = document.querySelector("#outside");
+  const section = () => document.querySelector('[aria-label="文字对比度设置"]');
+  const preview = () => document.querySelector('[aria-label="文字对比度预览"]');
+  const slider = () => document.querySelector('input[aria-label="文字对比度"]');
+  const save = () => Array.from(section().querySelectorAll("button")).find(button => button.textContent === "保存");
+  const context = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+  function rgb(color) {
+    context.fillStyle = color; context.fillRect(0, 0, 1, 1);
+    return Array.from(context.getImageData(0, 0, 1, 1).data).slice(0, 3);
+  }
+  const inks = scope => ["primary", "secondary", "tertiary"].map(role => rgb(getComputedStyle(scope.querySelector(`.text-text-${role}`)).color));
+  const unchanged = () => [getComputedStyle(outside).backgroundImage, getComputedStyle(outside).backgroundColor,
+    getComputedStyle(outside.firstElementChild).fontWeight, getComputedStyle(outside.querySelector(".disabled")).color];
+  const equal = (left, right) => JSON.stringify(left) === JSON.stringify(right);
+  function check(ok, message) { if (!ok) throw new Error(message); }
+  async function waitFor(condition, label) {
+    const start = performance.now();
+    while (!condition()) {
+      if (performance.now() - start > 5000) throw new Error(`Timed out: ${label}`);
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+  }
+  async function open() {
+    root = createRoot(document.querySelector("#root"));
+    root.render(React.createElement("div", { className: "ccgui-background-ui-root" },
+      React.createElement("style", null, settingsPanelStyles), React.createElement(ThemeSettingsPanel, { manager })));
+    await waitFor(slider, "open settings");
+  }
+  async function draft(value) {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(slider(), String(value));
+    slider().dispatchEvent(new Event("input", { bubbles: true }));
+    await waitFor(() => section().querySelector("output").textContent === `${value} / 100`, `preview ${value}`);
+  }
+  async function commit(value) {
+    await draft(value);
+    const expected = inks(preview());
+    if (manager.getConfig().textContrast !== value) save().click();
+    await waitFor(() => manager.getConfig().textContrast === value && save().disabled && !slider().disabled, `save ${value}`);
+    check(equal(inks(outside), expected) && equal(inks(preview()), expected), `saved colors differ from preview at ${value}`);
+    return expected;
+  }
+
+  try {
+    manager = new GuiThemeManager(mock); await manager.init(); await open();
+    check(slider().value === "50" && save().disabled, "legacy settings start at 50");
+    check(getComputedStyle(slider().closest(".ms-theme-slider")).opacity === "1", "active contrast control is dimmed");
+    const original = inks(outside), initialWrites = writes;
+    await draft(15);
+    check(!equal(inks(preview()), original) && equal(inks(outside), original) && writes === initialWrites, "draft isolation");
+    root.unmount(); await open();
+    check(slider().value === "50" && equal(inks(preview()), original), "discard on leaving");
+    await draft(85);
+    const wanted = inks(preview()), failed = gateNextWrite();
+    save().click(); await failed.started.promise;
+    check(equal(inks(outside), original) && manager.getConfig().textContrast === 50, "pending save leaked");
+    failed.finish.reject(new Error("Storage unavailable"));
+    await waitFor(() => section().querySelector('[role="alert"]'), "failed save");
+    check(!save().disabled && equal(inks(preview()), wanted) && equal(inks(outside), original) &&
+      stored.get("theme_config").textContrast === undefined, "failed save changed colors, storage or draft");
+    const retry = gateNextWrite(); save().click(); await retry.started.promise;
+    const concurrent = manager.updateConfig({ enableCardPolish: false });
+    await waitFor(() => !manager.getConfig().enableCardPolish, "other setting remains immediate");
+    check(equal(inks(outside), original), "another setting applied pending contrast");
+    retry.finish.resolve(); await concurrent;
+    await waitFor(() => !slider().disabled && equal(inks(outside), wanted), "successful retry");
+    check(stored.get("theme_config").textContrast === 85 && !stored.get("theme_config").enableCardPolish, "concurrent settings lost");
+    root.unmount(); manager.dispose(); manager = new GuiThemeManager(mock); await manager.init(); await open();
+    check(slider().value === "85" && equal(inks(outside), wanted), "reload lost saved contrast");
+
+    const wallpaper = document.createElement("canvas").toDataURL();
+    await manager.updateConfig({ backgroundImage: wallpaper, backgroundDim: 65 });
+    for (const theme of [{ preset: "acrylic", paletteMode: "preset" }, { preset: "default", paletteMode: "preset" },
+      { preset: "graphite", paletteMode: "custom", customAccent: "#eab054" }]) {
+      for (const backgroundEnabled of [false, true]) {
+        await manager.updateConfig({ ...theme, backgroundEnabled });
+        for (const dark of [false, true]) {
+          document.documentElement.classList.toggle("dark", dark);
+          const before = unchanged();
+          const soft = await commit(0), middle = await commit(50), strong = await commit(100);
+          const sum = channels => channels.reduce((total, channel) => total + channel, 0);
+          for (let index = 0; index < middle.length; index++) {
+            const values = [soft, middle, strong].map(sample => sum(sample[index]));
+            check(dark ? values[0] < values[1] && values[1] < values[2] : values[0] > values[1] && values[1] > values[2],
+              `contrast order ${theme.preset}, wallpaper ${backgroundEnabled}, dark ${dark}: ${values}`);
+          }
+          check(equal(unchanged(), before), "contrast changed wallpaper, font weight or disabled text");
+        }
+      }
+    }
+    document.documentElement.classList.remove("dark");
+    const unloading = gateNextWrite(), pending = manager.updateConfig({ textContrast: 25 });
+    await unloading.started.promise; root.unmount(); manager.dispose(); unloading.finish.resolve(); await pending;
+    check(!document.querySelector("style[data-plugin-theme]"), "pending save restored CSS after plugin disposal");
+    manager = new GuiThemeManager(mock); await manager.init(); await open();
+    await manager.updateConfig({ preset: "acrylic", paletteMode: "preset", backgroundEnabled: false, textContrast: 50 });
+    document.title = "PASS";
+    document.querySelector("#result").textContent = "PASS: isolation, discard, delayed save, retry, concurrent update, reload; 12 theme/background/mode combinations at 0/50/100";
+  } catch (error) {
+    document.title = "FAIL"; document.querySelector("#result").textContent = `FAIL: ${error.stack}`;
+  }
+</script></html>
